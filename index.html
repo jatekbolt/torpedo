@@ -203,6 +203,7 @@
       </div>
       <div class="lang" role="group" data-i18n-aria="contrastAria">
         <button type="button" class="lang-btn contrast-btn" data-i18n="contrastBtn" aria-pressed="false"></button>
+        <button type="button" class="lang-btn sound-btn" data-i18n="soundBtn" aria-pressed="true"></button>
       </div>
     </div>
     </div>
@@ -303,6 +304,113 @@
   </section>
 </main>
 <script>
+  // Sound effects, synthesized live (no recordings). Shared by all the games; switched with the "Hang / Sound" button.
+  window.SFX = (function () {
+    let ctx = null, master = null, noiseBuf = null;
+    const enabled = () => { try { return localStorage.getItem("amoba-sound") !== "off"; } catch (e) { return true; } };
+    function audio() {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        ctx = new AC(); master = ctx.createGain(); master.gain.value = .45; master.connect(ctx.destination);
+        noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        const d = noiseBuf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      }
+      if (ctx.state === "suspended") ctx.resume();
+      return ctx;
+    }
+    // browsers only allow sound after a tap, so unlock on the first one
+    window.addEventListener("pointerdown", () => { if (enabled()) audio(); }, { once: true });
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    function tone(t, { type = "sine", f = 440, f2 = null, dur = .2, peak = .3, attack = .004 }) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, t);
+      if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + attack); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + .02);
+    }
+    function noise(t, { dur = .1, peak = .3, attack = .003, type = "bandpass", f = 2000, f2 = null, q = 1, flat = false }) {
+      const s = ctx.createBufferSource(), flt = ctx.createBiquadFilter(), g = ctx.createGain();
+      s.buffer = noiseBuf; s.loop = true;
+      flt.type = type; flt.frequency.setValueAtTime(f, t); flt.Q.value = q;
+      if (f2) flt.frequency.exponentialRampToValueAtTime(f2, t + dur);
+      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + attack);
+      if (flat) g.gain.setValueAtTime(peak, t + dur * .7);
+      g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      s.connect(flt); flt.connect(g); g.connect(master); s.start(t, Math.random() * .5); s.stop(t + dur + .02);
+    }
+    function bell(t, f, dur = 1.1, peak = .22) {
+      tone(t, { f, dur, peak, attack: .005 }); tone(t, { f: f * 2, dur: dur * .6, peak: peak * .3, attack: .005 }); tone(t, { f: f * 3.01, dur: dur * .3, peak: peak * .12, attack: .004 });
+    }
+    const S = {
+      chime(t) { bell(t, 659.25); bell(t + .14, 880); if (navigator.vibrate) { try { navigator.vibrate([60, 60, 60]); } catch (e) {} } },
+      penX(t) { noise(t, { dur: .13, peak: .16, attack: .02, f: 2600, f2: 4200, q: 1.4, flat: true }); noise(t + .19, { dur: .13, peak: .16, attack: .02, f: 2800, f2: 4400, q: 1.4, flat: true }); },
+      penO(t) { noise(t, { dur: .26, peak: .15, attack: .03, f: 3600, f2: 2400, q: 1.3, flat: true }); },
+      dice(t) {
+        let tt = t; const n = 11;
+        for (let k = 0; k < n; k++) {
+          const fade = 1 - k / n;
+          noise(tt, { dur: .025, peak: .35 * fade + .05, attack: .001, f: rnd(1600, 3400), q: 2.5 });
+          tone(tt, { type: "triangle", f: rnd(180, 300), dur: .04, peak: .08 * fade + .02, attack: .001 });
+          tt += rnd(.025, .07) + k * .006;
+        }
+        tone(tt + .02, { f: 140, f2: 70, dur: .14, peak: .22, attack: .002 });
+      },
+      hold(t) { tone(t, { type: "triangle", f: 1400, f2: 900, dur: .06, peak: .15, attack: .001 }); },
+      cardFlip(t) { noise(t, { dur: .07, peak: .25, attack: .004, type: "highpass", f: 1800, q: .7 }); noise(t + .06, { dur: .03, peak: .3, attack: .001, f: 3200, q: 3 }); },
+      pair(t) { bell(t, 783.99, .5, .16); bell(t + .09, 1046.5, .7, .16); },
+      woodPlace(t) {
+        tone(t, { f: 820, f2: 420, dur: .09, peak: .45, attack: .001 });
+        noise(t, { dur: .02, peak: .25, attack: .001, type: "lowpass", f: 3500, q: .5 });
+        tone(t + .004, { type: "triangle", f: 210, f2: 150, dur: .1, peak: .18, attack: .002 });
+      },
+      woodSlide(t) { noise(t, { dur: .3, peak: .07, attack: .06, type: "lowpass", f: 900, f2: 700, q: .5, flat: true }); S.woodPlace(t + .28); },
+      millDing(t) { bell(t, 523.25, .7, .18); bell(t + .1, 659.25, .7, .16); bell(t + .2, 783.99, .9, .16); },
+      take(t) { tone(t, { f: 600, f2: 1400, dur: .12, peak: .2, attack: .002 }); noise(t, { dur: .05, peak: .15, attack: .001, f: 2500, q: 2 }); },
+      peg(t) {
+        tone(t, { type: "triangle", f: 2300, f2: 1700, dur: .035, peak: .22, attack: .001 });
+        noise(t, { dur: .015, peak: .2, attack: .001, type: "highpass", f: 4000, q: .7 });
+        tone(t + .01, { f: 520, f2: 380, dur: .05, peak: .12, attack: .001 });
+      },
+      keyPeg(t) { tone(t, { type: "triangle", f: 3200, f2: 2600, dur: .025, peak: .18, attack: .001 }); tone(t + .07, { type: "triangle", f: 3100, f2: 2500, dur: .025, peak: .15, attack: .001 }); },
+      discFlip(t, n) {
+        const k = Math.max(1, Math.min(6, n || 3));
+        for (let i = 0; i < k; i++) {
+          tone(t + i * .09, { type: "triangle", f: 1500 - i * 60, f2: 1000, dur: .03, peak: .16, attack: .001 });
+          tone(t + i * .09 + .03, { type: "triangle", f: 1100 - i * 50, f2: 800, dur: .03, peak: .12, attack: .001 });
+        }
+      },
+      splash(t) {
+        noise(t, { dur: .8, peak: .35, attack: .01, type: "lowpass", f: 2600, f2: 260, q: .8 });
+        for (let k = 0; k < 5; k++) tone(t + .15 + k * rnd(.06, .11), { f: rnd(500, 1100), f2: rnd(900, 1600), dur: .05, peak: .05, attack: .005 });
+      },
+      boom(t) {
+        tone(t, { f: 95, f2: 32, dur: .7, peak: .8, attack: .003 });
+        noise(t, { dur: 1.0, peak: .5, attack: .004, type: "lowpass", f: 1400, f2: 150, q: .6 });
+        noise(t, { dur: .08, peak: .35, attack: .001, type: "highpass", f: 2500, q: .5 });
+      },
+      sunk(t) {
+        S.boom(t);
+        tone(t + .45, { type: "sawtooth", f: 220, f2: 70, dur: 1.2, peak: .06, attack: .05 });
+        noise(t + .5, { dur: 1.3, peak: .18, attack: .2, type: "lowpass", f: 500, f2: 120, q: .5 });
+      },
+      win(t) {
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, k) => tone(t + k * .11, { type: "triangle", f, dur: k === 3 ? .9 : .25, peak: .22, attack: .005 }));
+        bell(t + .44, 1567.98, 1.0, .07);
+      },
+      lose(t) { [[392, 0], [329.63, .22], [261.63, .44]].forEach(([f, d], k) => tone(t + d, { f, dur: k === 2 ? .9 : .35, peak: .2, attack: .01 })); }
+    };
+    return {
+      enabled,
+      play(name, delay, arg) {
+        if (!enabled() || !S[name]) return;
+        try { if (!audio()) return; S[name](ctx.currentTime + .02 + (delay || 0), arg); } catch (e) {}
+      }
+    };
+  })();
+</script>
+<script>
 (function () {
   const K = { settings: "torpedo-v1", host: "torpedo-host-v1", join: "torpedo-join-v1", fleet: "torpedo-fleet-v1",
               name: "amoba-name", token: "amoba-token", lang: "amoba-lang" };
@@ -314,7 +422,7 @@
   // ---------- translations ----------
   const T = {
     en: {
-      name: "Battleships", title: "Battleships", allGames: "← All games", contrastAria: "Visibility", contrastBtn: "High-visibility mode", themeAria: "Appearance", themeAuto: "Auto", themeLight: "Light", themeDark: "Dark",
+      name: "Battleships", title: "Battleships", allGames: "← All games", contrastAria: "Visibility", contrastBtn: "High-visibility mode", soundBtn: "Sound", themeAria: "Appearance", themeAuto: "Auto", themeLight: "Light", themeDark: "Dark",
       rules: "Hide your fleet on your own grid, then take turns firing at a square of the other player’s grid. The answer is miss, hit, or hit and sunk once every square of a ship has been hit. Whoever sinks the whole enemy fleet first wins.",
       scoreAria: "Score", settingsAria: "Game settings", trayAria: "Ships to place",
       enemyTitle: "Enemy waters", myTitle: "Your fleet",
@@ -363,7 +471,7 @@
       shareInvite: "Let’s play Battleships! Tap to join my game:"
     },
     hu: {
-      name: "Torpedó", title: "Torpedó", allGames: "← Összes játék", contrastAria: "Láthatóság", contrastBtn: "Színtévesztő mód", themeAria: "Megjelenés", themeAuto: "Auto", themeLight: "Világos", themeDark: "Sötét",
+      name: "Torpedó", title: "Torpedó", allGames: "← Összes játék", contrastAria: "Láthatóság", contrastBtn: "Színtévesztő mód", soundBtn: "Hang", themeAria: "Megjelenés", themeAuto: "Auto", themeLight: "Világos", themeDark: "Sötét",
       rules: "Rejtsd el a flottádat a saját tábládon, aztán felváltva lőttök az ellenfél táblájának egy-egy mezőjére. A válasz: nem talált, talált, vagy talált, süllyedt, ha a hajó minden mezője találatot kapott. Az nyer, aki előbb elsüllyeszti az ellenfél teljes flottáját.",
       scoreAria: "Eredmény", settingsAria: "Beállítások", trayAria: "Elhelyezendő hajók",
       enemyTitle: "Ellenfél vizei", myTitle: "Saját flottád",
@@ -727,13 +835,13 @@
     const cells = shipCells(i, D.sel, D.vert);
     const prob = placeProblem(D.ships, cells, FLEETS[v.fleet].touch);
     if (prob) { setNote(setupNote, prob === "fit" ? "noFit" : prob === "touch" ? "noTouch" : "noOverlap"); return; }
-    D.ships.push(cells); D.sel = null;
+    D.ships.push(cells); D.sel = null; SFX.play("woodPlace");
     setNote(setupNote, ""); render();
   }
   function randomPlace() {
     const v = view();
     if (!v.editing) return;
-    D.ships = randomFleet(FLEETS[v.fleet].sizes, FLEETS[v.fleet].touch); D.sel = null;
+    D.ships = randomFleet(FLEETS[v.fleet].sizes, FLEETS[v.fleet].touch); D.sel = null; SFX.play("hold");
     setNote(setupNote, ""); render();
   }
   function validFleet(ships, fleetKey) {
@@ -1151,7 +1259,30 @@
     if (S.mode === "ai") return by === "me" ? t("you") : t("computer");
     return by === me() ? t("you") : (NET.oppName || t("them"));
   }
+
+  // ---------- sounds ----------
+  let sndLog = -1, sndOver = false, sndMine = false, sndKey = "";
+  function soundWatch() {
+    const v = view(), key = S.mode + "|" + (NET.g ? NET.g.round : "") + "|" + v.phase;
+    if (key !== sndKey && v.phase !== "over") { sndKey = key; sndLog = v.log.length; }
+    const fresh = v.log.slice(Math.max(0, sndLog));
+    if (sndLog >= 0 && fresh.length && fresh.length <= 3) {
+      const e = fresh[fresh.length - 1];
+      SFX.play(e.res === "m" ? "splash" : e.res === "h" ? "boom" : "sunk");
+    }
+    sndLog = v.log.length;
+    const over = v.phase === "over";
+    if (over && !sndOver) {
+      const good = S.mode === "ai" ? L.winner === "me" : NET.g && NET.g.winner === me();
+      SFX.play(good ? "win" : "lose", 1.1);
+    }
+    sndOver = over;
+    const mine = S.mode === "online" && v.canShoot;
+    if (mine && !sndMine) SFX.play("chime", .9);
+    sndMine = mine;
+  }
   function renderUI() {
+    soundWatch();
     const v = view(), mode = S.mode, local = mode === "ai";
     statusEl.textContent = statusText(v);
     $("#log").innerHTML = v.log.slice(-4).reverse().map(e => `<li class="r-${e.res}">${esc(t("logLine", whoLabel(e.by), sqName(e.i), e.res))}</li>`).join("");
@@ -1315,6 +1446,7 @@
     function mark() {
       document.querySelectorAll(".theme-btn").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === current())));
       document.querySelectorAll(".contrast-btn").forEach(b => b.setAttribute("aria-pressed", String(root.getAttribute("data-contrast") === "high")));
+      document.querySelectorAll(".sound-btn").forEach(b => b.setAttribute("aria-pressed", String(window.SFX ? SFX.enabled() : true)));
     }
     document.querySelectorAll(".theme-btn").forEach(b => b.addEventListener("click", () => {
       const v = b.dataset.themeChoice;
@@ -1328,6 +1460,12 @@
       try { if (on) localStorage.setItem("amoba-contrast", "high"); else localStorage.removeItem("amoba-contrast"); } catch (e) {}
       mark();
       window.dispatchEvent(new Event("contrastchange"));
+    }));
+    document.querySelectorAll(".sound-btn").forEach(b => b.addEventListener("click", () => {
+      const on = !(window.SFX && SFX.enabled());
+      try { if (on) localStorage.removeItem("amoba-sound"); else localStorage.setItem("amoba-sound", "off"); } catch (e) {}
+      mark();
+      if (on && window.SFX) SFX.play("hold");
     }));
     mark();
   })();
