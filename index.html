@@ -758,11 +758,17 @@
     const shots = mine ? v.myShots : v.shotsAtMe;
     return shots.length ? shots[shots.length - 1][0] : null;
   }
+  // A grid animates its last shot only if that shot was logged since the previous draw,
+  // so the other side's turn leaves this grid still.
+  const isMine = by => (S.mode === "ai" ? by === "me" : by === me());
+  function freshShot(v, mine, i) {
+    return i != null && v.log.slice(seenLog).some(e => e.i === i && isMine(e.by) === mine);
+  }
   function renderEnemy(v) {
     const { touch } = FLEETS[v.fleet];
     const K = knowledge(v.myShots, v.enemySunk, touch);
-    const fresh = v.log.length > seenLog;
     const last = lastShotBy(v, true);
+    const fresh = freshShot(v, true, last);
     let h = "";
     if (last != null) h += highlight(last);
     if (v.enemyReveal) for (const s of v.enemyReveal) if (!v.enemySunk.some(x => x.includes(s[0]))) h += shipShape(s, "reveal", "enemy");
@@ -781,7 +787,7 @@
   function renderMine(v) {
     const shots = new Map(v.shotsAtMe.map(s => [s[0], s[1]]));
     const last = lastShotBy(v, false);
-    const fresh = v.log.length > seenLog;
+    const fresh = freshShot(v, false, last);
     let h = "";
     if (last != null && v.phase !== "setup") h += highlight(last);
     for (const s of v.myShips) h += shipShape(s, s.every(c => shots.has(c)) ? "lost" : "ship", "mine");
