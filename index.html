@@ -186,6 +186,15 @@
     if (localStorage.getItem("amoba-contrast") === "high") document.documentElement.setAttribute("data-contrast", "high");
   } catch (e) {}
 </script>
+<!-- Anonymous visit and game counts for Art's private GoatCounter dashboard (no cookies, no personal data). -->
+<script data-goatcounter="https://jatekbolt.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js" crossorigin="anonymous" integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ"></script>
+<script>
+  // One event per finished game ("game-over/<game>"). Online, only the device that sent the invite counts it,
+  // so each game counts once. GoatCounter itself skips localhost and 127.x, so local testing isn't counted.
+  window.jbGameOver = function (game) {
+    try { if (window.goatcounter && goatcounter.count) goatcounter.count({ path: "game-over/" + game, title: game, event: true }); } catch (e) {}
+  };
+</script>
 </head>
 <body>
 <main class="layout">
@@ -1281,6 +1290,7 @@
     if (over && !sndOver) {
       const good = S.mode === "ai" ? L.winner === "me" : NET.g && NET.g.winner === me();
       SFX.play(good ? "win" : "lose", 1.1);
+      if ((S.mode !== "online" || NET.role === "host") && window.jbGameOver) jbGameOver("torpedo");
     }
     sndOver = over;
     const mine = S.mode === "online" && v.canShoot;
